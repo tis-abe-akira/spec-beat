@@ -1,5 +1,21 @@
 import type { Limb } from "./tlcParser";
 
+export const DRUM_VOICE_IDS = [
+  "ride",
+  "hihatOpen",
+  "hihatClosed",
+  "snare",
+  "kick",
+] as const;
+
+export type DrumVoiceId = (typeof DRUM_VOICE_IDS)[number];
+
+export const LIMB_TO_VOICE: Readonly<Record<Limb, DrumVoiceId>> = {
+  K: "kick",
+  R: "hihatClosed",
+  L: "snare",
+};
+
 const MIN_GAIN = 0.0001;
 const noiseBufferCache = new WeakMap<BaseAudioContext, AudioBuffer>();
 
@@ -40,6 +56,28 @@ function disconnectOnEnded(
     },
     { once: true },
   );
+}
+
+function disconnectAllOnEnded(
+  sources: readonly AudioScheduledSourceNode[],
+  sharedNodes: readonly AudioNode[],
+): void {
+  let remaining = sources.length;
+  for (const source of sources) {
+    source.addEventListener(
+      "ended",
+      () => {
+        source.disconnect();
+        remaining -= 1;
+        if (remaining === 0) {
+          for (const node of sharedNodes) {
+            node.disconnect();
+          }
+        }
+      },
+      { once: true },
+    );
+  }
 }
 
 const triggerKick: DrumVoice = (ctx, time, destination) => {
@@ -84,6 +122,80 @@ const triggerClosedHiHat: DrumVoice = (ctx, time, destination) => {
   noise.stop(time + 0.05);
 };
 
+const triggerOpenHiHat: DrumVoice = (ctx, time, destination) => {
+  const noise = ctx.createBufferSource();
+  const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
+
+  noise.buffer = getNoiseBuffer(ctx);
+
+  filter.type = "highpass";
+  filter.frequency.setValueAtTime(6500, time);
+  filter.Q.setValueAtTime(0.8, time);
+
+  gain.gain.setValueAtTime(0.42, time);
+  gain.gain.exponentialRampToValueAtTime(MIN_GAIN, time + 0.32);
+
+  noise.connect(filter);
+  filter.connect(gain);
+  gain.connect(destination);
+
+  disconnectOnEnded(noise, [noise, filter, gain]);
+  noise.start(time);
+  noise.stop(time + 0.34);
+};
+
+const triggerRide: DrumVoice = (ctx, time, destination) => {
+  const shimmerNoise = ctx.createBufferSource();
+  const shimmerFilter = ctx.createBiquadFilter();
+  const shimmerGain = ctx.createGain();
+
+  shimmerNoise.buffer = getNoiseBuffer(ctx);
+
+  shimmerFilter.type = "bandpass";
+  shimmerFilter.frequency.setValueAtTime(6200, time);
+  shimmerFilter.Q.setValueAtTime(1.6, time);
+
+  shimmerGain.gain.setValueAtTime(0.26, time);
+  shimmerGain.gain.exponentialRampToValueAtTime(MIN_GAIN, time + 0.44);
+
+  shimmerNoise.connect(shimmerFilter);
+  shimmerFilter.connect(shimmerGain);
+  shimmerGain.connect(destination);
+
+  disconnectOnEnded(shimmerNoise, [shimmerNoise, shimmerFilter, shimmerGain]);
+  shimmerNoise.start(time);
+  shimmerNoise.stop(time + 0.46);
+
+  const pingOscA = ctx.createOscillator();
+  const pingOscB = ctx.createOscillator();
+  const pingFilter = ctx.createBiquadFilter();
+  const pingGain = ctx.createGain();
+
+  pingOscA.type = "triangle";
+  pingOscA.frequency.setValueAtTime(485, time);
+
+  pingOscB.type = "square";
+  pingOscB.frequency.setValueAtTime(727, time);
+
+  pingFilter.type = "highpass";
+  pingFilter.frequency.setValueAtTime(2800, time);
+
+  pingGain.gain.setValueAtTime(0.18, time);
+  pingGain.gain.exponentialRampToValueAtTime(MIN_GAIN, time + 0.28);
+
+  pingOscA.connect(pingFilter);
+  pingOscB.connect(pingFilter);
+  pingFilter.connect(pingGain);
+  pingGain.connect(destination);
+
+  disconnectAllOnEnded([pingOscA, pingOscB], [pingFilter, pingGain]);
+  pingOscA.start(time);
+  pingOscB.start(time);
+  pingOscA.stop(time + 0.3);
+  pingOscB.stop(time + 0.3);
+};
+
 const triggerSnare: DrumVoice = (ctx, time, destination) => {
   const noise = ctx.createBufferSource();
   const filter = ctx.createBiquadFilter();
@@ -124,11 +236,23 @@ const triggerSnare: DrumVoice = (ctx, time, destination) => {
   body.stop(time + 0.1);
 };
 
-const DRUM_VOICES: Readonly<Record<Limb, DrumVoice>> = {
-  K: triggerKick,
-  R: triggerClosedHiHat,
-  L: triggerSnare,
+const VOICE_SYNTHS: Readonly<Record<DrumVoiceId, DrumVoice>> = {
+  ride: triggerRide,
+  hihatOpen: triggerOpenHiHat,
+  hihatClosed: triggerClosedHiHat,
+  snare: triggerSnare,
+  kick: triggerKick,
 };
+
+export function triggerVoice(
+  ctx: BaseAudioContext,
+  voice: DrumVoiceId,
+  time: number,
+  destination: AudioNode = ctx.destination,
+): void {
+  const startTime = Math.max(time, ctx.currentTime);
+  VOICE_SYNTHS[voice](ctx, startTime, destination);
+}
 
 export function triggerDrum(
   ctx: BaseAudioContext,
@@ -136,8 +260,7 @@ export function triggerDrum(
   time: number,
   destination: AudioNode = ctx.destination,
 ): void {
-  const startTime = Math.max(time, ctx.currentTime);
-  DRUM_VOICES[limb](ctx, startTime, destination);
+  triggerVoice(ctx, LIMB_TO_VOICE[limb], time, destination);
 }
 
 export function stepDurationSec(bpm: number): number {
@@ -145,4 +268,27 @@ export function stepDurationSec(bpm: number): number {
     throw new RangeError(`BPM must be a positive finite number, received: ${bpm}`);
   }
   return 60 / bpm / 4;
+}
+
+export function swingStepDurationSec(
+  baseStepSec: number,
+  stepIndex: number,
+  swingPercent: number,
+): number {
+  if (!Number.isFinite(baseStepSec) || baseStepSec <= 0) {
+    throw new RangeError(
+      `Base step duration must be a positive finite number, received: ${baseStepSec}`,
+    );
+  }
+  if (!Number.isFinite(swingPercent)) {
+    throw new RangeError(
+      `Swing percent must be a finite number, received: ${swingPercent}`,
+    );
+  }
+
+  const clampedSwing = Math.min(100, Math.max(0, swingPercent));
+  const delta = (clampedSwing / 100) * (baseStepSec / 3);
+  return Math.abs(stepIndex) % 2 === 0
+    ? baseStepSec + delta
+    : baseStepSec - delta;
 }
