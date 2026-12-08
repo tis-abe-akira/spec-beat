@@ -134,6 +134,7 @@ export function LinearDrumPlayer() {
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const isPlayingRef = useRef<boolean>(false);
+  const playbackSessionRef = useRef<number>(0);
   const bpmRef = useRef<number>(DEFAULT_BPM);
   const stepsRef = useRef<readonly Limb[]>(INITIAL_STEPS);
   const currentStepRef = useRef<number>(0);
@@ -176,6 +177,7 @@ export function LinearDrumPlayer() {
   }, []);
 
   const stopPlayback = useCallback(() => {
+    playbackSessionRef.current += 1;
     isPlayingRef.current = false;
 
     if (timerIdRef.current !== null) {
@@ -229,13 +231,24 @@ export function LinearDrumPlayer() {
       return;
     }
 
+    const sessionId = playbackSessionRef.current + 1;
+    playbackSessionRef.current = sessionId;
     isPlayingRef.current = true;
     setIsPlaying(true);
 
     try {
       const ctx = await ensureAudioContext();
-      if (!isPlayingRef.current) {
+      if (!isPlayingRef.current || playbackSessionRef.current !== sessionId) {
         return;
+      }
+
+      if (timerIdRef.current !== null) {
+        window.clearInterval(timerIdRef.current);
+        timerIdRef.current = null;
+      }
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
       }
 
       currentStepRef.current = 0;
@@ -246,7 +259,7 @@ export function LinearDrumPlayer() {
       timerIdRef.current = window.setInterval(scheduleAhead, LOOKAHEAD_MS);
 
       const syncVisualPlayhead = () => {
-        if (!isPlayingRef.current) {
+        if (!isPlayingRef.current || playbackSessionRef.current !== sessionId) {
           return;
         }
 
@@ -275,7 +288,9 @@ export function LinearDrumPlayer() {
 
       rafIdRef.current = window.requestAnimationFrame(syncVisualPlayhead);
     } catch {
-      stopPlayback();
+      if (playbackSessionRef.current === sessionId) {
+        stopPlayback();
+      }
     }
   }, [ensureAudioContext, scheduleAhead, stopPlayback]);
 
@@ -360,6 +375,7 @@ export function LinearDrumPlayer() {
 
   useEffect(() => {
     return () => {
+      playbackSessionRef.current += 1;
       isPlayingRef.current = false;
       if (timerIdRef.current !== null) {
         window.clearInterval(timerIdRef.current);
@@ -411,7 +427,6 @@ export function LinearDrumPlayer() {
             type="button"
             className="play-button"
             data-playing={isPlaying ? "true" : "false"}
-            aria-pressed={isPlaying}
             onClick={togglePlayback}
             disabled={displaySteps.length === 0}
           >

@@ -227,9 +227,9 @@ const CONSTRAINT_RULES: readonly ConstraintRule[] = [
       const passed = !hasMissingBackbeat && violatingSteps.length === 0;
       const step5 = steps[4];
       const step13 = steps[12];
-      const detail = hasMissingBackbeat
-        ? "Step 5 または Step 13 が不足しています"
-        : `Step 5 = "${step5 ?? "-"}" / Step 13 = "${step13 ?? "-"}"`;
+      const step5Label = step5 === undefined ? "不足" : `"${step5}"`;
+      const step13Label = step13 === undefined ? "不足" : `"${step13}"`;
+      const detail = `Step 5 = ${step5Label} / Step 13 = ${step13Label}`;
 
       return {
         passed,

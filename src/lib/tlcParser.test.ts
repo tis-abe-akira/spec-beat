@@ -80,15 +80,15 @@ describe("parseTlcPhrase", () => {
 
   it("extracts the last tuple from a multi-state TLC Error-Trace", () => {
     const trace = `
-Error: Invariant NoValidPhrase is violated.
+Error: Invariant NotSolved is violated.
 The behavior up to this point is:
 State 1: <Initial predicate>
 /\\ phrase = <<>>
 
-State 2: <Next line 25, col 5 to line 28, col 40 of module DrumPhrase>
+State 2: <Loop line 39, col 9 to line 46, col 47 of module LinearDrumming>
 /\\ phrase = << "K", "R" >>
 
-State 17: <Next line 25, col 5 to line 28, col 40 of module DrumPhrase>
+State 17: <Loop line 39, col 9 to line 46, col 47 of module LinearDrumming>
 /\\ phrase = << "K", "L", "R", "K",
                "R", "L", "L", "K",
                "R", "K", "L", "R",
