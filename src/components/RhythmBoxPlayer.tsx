@@ -21,12 +21,21 @@ import {
   type RhythmPattern,
   type RhythmTracks,
 } from "../lib/rhythmPatterns";
+import {
+  formatRhythmTlcPattern,
+  parseRhythmTlcPattern,
+  validateRhythmTracks,
+} from "../lib/rhythmTlcParser";
 
 const MIN_BPM = 50;
 const MAX_BPM = 160;
 const MIN_SWING = 0;
 const MAX_SWING = 100;
 const INITIAL_PATTERN: RhythmPattern = RHYTHM_PATTERNS[0];
+const INITIAL_TLC_TEXT = formatRhythmTlcPattern(
+  INITIAL_PATTERN.tracks,
+  INITIAL_PATTERN.stepCount,
+);
 
 export interface RhythmBoxPlayerProps {
   readonly enabled?: boolean;
@@ -63,17 +72,38 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
   const [tracks, setTracks] = useState<RhythmTracks>(() =>
     cloneTracks(INITIAL_PATTERN.tracks),
   );
+  const [activeStepCount, setActiveStepCount] = useState<number>(
+    INITIAL_PATTERN.stepCount,
+  );
+  const [tlcText, setTlcText] = useState<string>(INITIAL_TLC_TEXT);
   const [bpm, setBpm] = useState<number>(initialBpm);
   const [swing, setSwing] = useState<number>(initialSwing);
 
   const bpmInputId = useId();
   const swingInputId = useId();
   const swingHelpId = useId();
+  const tlcInputId = useId();
+  const tlcHelpId = useId();
+  const tlcErrorId = useId();
 
   const patternRef = useRef<RhythmPattern>(INITIAL_PATTERN);
   const tracksRef = useRef<RhythmTracks>(tracks);
+  const activeStepCountRef = useRef<number>(INITIAL_PATTERN.stepCount);
   const bpmRef = useRef<number>(initialBpm);
   const swingRef = useRef<number>(initialSwing);
+
+  const parseResult = useMemo(() => parseRhythmTlcPattern(tlcText), [tlcText]);
+  const validationReport = useMemo(
+    () =>
+      parseResult.ok
+        ? validateRhythmTracks(
+            tracks,
+            activeStepCount,
+            selectedPattern.category,
+          )
+        : null,
+    [parseResult.ok, tracks, activeStepCount, selectedPattern.category],
+  );
 
   const getStepDurationSec = useCallback(
     (stepIndex: number) =>
@@ -102,33 +132,37 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
     audition,
   } = useLookaheadSequencer({
     enabled,
-    stepCount: selectedPattern.stepCount,
+    stepCount: activeStepCount,
     getStepDurationSec,
     onTriggerStep,
   });
 
   const stepColumns = useMemo(
     () =>
-      Array.from({ length: selectedPattern.stepCount }, (_, stepIndex) => ({
+      Array.from({ length: activeStepCount }, (_, stepIndex) => ({
         stepIndex,
         subdivisionLabel: getStepSubdivisionLabel(selectedPattern, stepIndex),
         isBeatStart: stepIndex % selectedPattern.stepsPerBeat === 0,
       })),
-    [selectedPattern],
+    [activeStepCount, selectedPattern],
   );
 
   const handleSelectPattern = useCallback((preset: RhythmPattern) => {
     const nextTracks = cloneTracks(preset.tracks);
     const nextBpm = clamp(preset.defaultBpm, MIN_BPM, MAX_BPM);
     const nextSwing = clamp(preset.defaultSwing, MIN_SWING, MAX_SWING);
+    const nextTlcText = formatRhythmTlcPattern(nextTracks, preset.stepCount);
 
     patternRef.current = preset;
     tracksRef.current = nextTracks;
+    activeStepCountRef.current = preset.stepCount;
     bpmRef.current = nextBpm;
     swingRef.current = nextSwing;
 
     setSelectedPattern(preset);
     setTracks(nextTracks);
+    setActiveStepCount(preset.stepCount);
+    setTlcText(nextTlcText);
     setBpm(nextBpm);
     setSwing(nextSwing);
   }, []);
@@ -172,6 +206,7 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
       const nextTracks = toggleTrackCell(tracksRef.current, voice, stepIndex);
       tracksRef.current = nextTracks;
       setTracks(nextTracks);
+      setTlcText(formatRhythmTlcPattern(nextTracks, activeStepCountRef.current));
 
       if (!wasOn && !isPlaying) {
         audition((ctx, time) => triggerVoice(ctx, voice, time));
@@ -181,16 +216,48 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
   );
 
   const handleResetTracks = useCallback(() => {
-    const nextTracks = cloneTracks(patternRef.current.tracks);
+    const preset = patternRef.current;
+    const nextTracks = cloneTracks(preset.tracks);
     tracksRef.current = nextTracks;
+    activeStepCountRef.current = preset.stepCount;
     setTracks(nextTracks);
+    setActiveStepCount(preset.stepCount);
+    setTlcText(formatRhythmTlcPattern(nextTracks, preset.stepCount));
   }, []);
 
   const handleClearTracks = useCallback(() => {
-    const nextTracks = clearTracks(patternRef.current.stepCount);
+    const stepCount = patternRef.current.stepCount;
+    const nextTracks = clearTracks(stepCount);
     tracksRef.current = nextTracks;
+    activeStepCountRef.current = stepCount;
     setTracks(nextTracks);
+    setActiveStepCount(stepCount);
+    setTlcText(formatRhythmTlcPattern(nextTracks, stepCount));
   }, []);
+
+  const handleTlcChange = useCallback(
+    (event: ChangeEvent<HTMLTextAreaElement>) => {
+      const nextText = event.target.value;
+      setTlcText(nextText);
+      const parsed = parseRhythmTlcPattern(nextText);
+      if (parsed.ok && parsed.stepCount > 0) {
+        tracksRef.current = parsed.tracks;
+        activeStepCountRef.current = parsed.stepCount;
+        setTracks(parsed.tracks);
+        setActiveStepCount(parsed.stepCount);
+      }
+    },
+    [],
+  );
+
+  const handleFormatTlc = useCallback(() => {
+    if (!parseResult.ok) {
+      return;
+    }
+    setTlcText(
+      formatRhythmTlcPattern(parseResult.tracks, parseResult.stepCount),
+    );
+  }, [parseResult]);
 
   const swingEnabled = selectedPattern.swingSubdivision !== "none";
   const swingScopeLabel =
@@ -208,8 +275,25 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
   };
 
   const matrixGridStyle: MatrixGridStyle = {
-    "--step-count": selectedPattern.stepCount,
+    "--step-count": activeStepCount,
   };
+
+  const failedCheckCount =
+    validationReport === null
+      ? 0
+      : validationReport.checks.filter((check) => !check.passed).length;
+
+  const summaryStatus = !parseResult.ok
+    ? "error"
+    : validationReport?.isValid
+      ? "pass"
+      : "fail";
+
+  const summaryLabel = !parseResult.ok
+    ? "パースエラー"
+    : validationReport?.isValid
+      ? "TLA+ 制約 100% 適合"
+      : `制約違反あり (${failedCheckCount}件)`;
 
   return (
     <div className="player-layout">
@@ -227,6 +311,7 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
             className="play-button"
             data-playing={isPlaying ? "true" : "false"}
             onClick={togglePlayback}
+            disabled={activeStepCount === 0}
           >
             <svg
               className="play-icon"
@@ -251,7 +336,7 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
               <div className="bpm-readouts">
                 <span className="bpm-value">{bpm} BPM</span>
                 <span className="meter-pill">
-                  {selectedPattern.timeSignature}・{selectedPattern.stepCount}
+                  {selectedPattern.timeSignature}・{activeStepCount}
                   ステップ
                 </span>
               </div>
@@ -265,7 +350,7 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
               step={1}
               value={bpm}
               style={bpmSliderStyle}
-              aria-valuetext={`${bpm} BPM（${selectedPattern.timeSignature}・${selectedPattern.stepCount}ステップ）`}
+              aria-valuetext={`${bpm} BPM（${selectedPattern.timeSignature}・${activeStepCount}ステップ）`}
               onChange={handleBpmChange}
             />
             <div className="bpm-scale" aria-hidden="true">
@@ -372,7 +457,10 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
             <h2 className="panel-title">Multi-Track Step Matrix</h2>
             <p className="panel-meta">
               {selectedPattern.name} ・ {selectedPattern.timeSignature} ・{" "}
-              {selectedPattern.stepCount} ステップ ・ 左の楽器ラベルで単音試聴
+              {activeStepCount} ステップ ・ 左の楽器ラベルで単音試聴
+              {!parseResult.ok && isPlaying
+                ? " ・ 前回の有効パターンを再生中"
+                : ""}
             </p>
           </div>
           <div className="matrix-actions">
@@ -394,18 +482,27 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
         </div>
 
         <div className="matrix-scroll">
-          <div className="matrix-grid" style={matrixGridStyle}>
+          <div
+            className="matrix-grid"
+            style={matrixGridStyle}
+            data-stale={!parseResult.ok ? "true" : "false"}
+          >
             <div className="matrix-header-row" aria-hidden="true">
               <div className="matrix-corner-cell">Voice / Step</div>
               {stepColumns.map(
                 ({ stepIndex, subdivisionLabel, isBeatStart }) => {
                   const isPlayingStep = activeStep === stepIndex;
+                  const isViolating =
+                    validationReport !== null &&
+                    validationReport.violatingSteps.has(stepIndex);
+
                   return (
                     <div
                       key={stepIndex}
                       className="matrix-step-header"
                       data-beat-start={isBeatStart ? "true" : "false"}
                       data-playing-step={isPlayingStep ? "true" : "false"}
+                      data-violation={isViolating ? "true" : "false"}
                     >
                       <span className="matrix-step-subdivision">
                         {subdivisionLabel}
@@ -413,6 +510,14 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
                       <span className="matrix-step-number">
                         {stepIndex + 1}
                       </span>
+                      {isViolating && (
+                        <span
+                          className="matrix-violation-dot"
+                          aria-hidden="true"
+                        >
+                          !
+                        </span>
+                      )}
                     </div>
                   );
                 },
@@ -444,6 +549,9 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
                     ({ stepIndex, subdivisionLabel, isBeatStart }) => {
                       const isOn = row[stepIndex] === true;
                       const isPlayingStep = activeStep === stepIndex;
+                      const isViolating =
+                        validationReport !== null &&
+                        validationReport.violatingSteps.has(stepIndex);
 
                       return (
                         <button
@@ -456,6 +564,7 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
                           data-on={isOn ? "true" : "false"}
                           data-beat-start={isBeatStart ? "true" : "false"}
                           data-playing-step={isPlayingStep ? "true" : "false"}
+                          data-violation={isViolating ? "true" : "false"}
                           onClick={() => handleToggleCell(track.id, stepIndex)}
                         >
                           <span
@@ -472,6 +581,156 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
           </div>
         </div>
       </section>
+
+      <div className="lower-panels">
+        <section className="panel validation-panel">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              TLA+ 制約検証（{selectedPattern.categoryLabel}）
+            </h2>
+            <div
+              className="status-banner"
+              data-status={summaryStatus}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <span className="status-indicator" aria-hidden="true">
+                {summaryStatus === "pass" ? "✓" : "!"}
+              </span>
+              <span>{summaryLabel}</span>
+            </div>
+          </div>
+
+          {validationReport !== null ? (
+            <>
+              <div className="rhythm-voice-counts">
+                {RHYTHM_TRACKS.map((track) => (
+                  <div
+                    key={track.id}
+                    className="limb-count-card rhythm-voice-count-card"
+                    data-voice={track.id}
+                  >
+                    <span className="limb-count-label">
+                      {track.shortCode}
+                      <span className="rhythm-voice-count-name">
+                        {track.label}
+                      </span>
+                    </span>
+                    <span className="limb-count-value">
+                      {validationReport.counts[track.id]}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <ul className="constraint-list" role="list">
+                {validationReport.checks.map((check) => {
+                  const categoryLabel =
+                    check.category === "physical" ? "物理" : "スタイル";
+                  return (
+                    <li
+                      key={check.id}
+                      className="constraint-item"
+                      data-passed={check.passed ? "true" : "false"}
+                    >
+                      <span className="constraint-badge" aria-hidden="true">
+                        {check.passed ? "✓" : "✕"}
+                      </span>
+                      <div className="constraint-body">
+                        <span className="constraint-label">
+                          <span
+                            className="constraint-category-tag"
+                            data-category={check.category}
+                          >
+                            {categoryLabel}
+                          </span>
+                          <span>{check.label}</span>
+                          <span className="visually-hidden">
+                            {check.passed ? "（適合）" : "（違反）"}
+                          </span>
+                        </span>
+                        <span className="constraint-detail">
+                          {check.detail}
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          ) : (
+            <p className="validation-placeholder">
+              有効なタプルが入力されると、7項目の TLA+
+              制約チェック結果と楽器ごとの発音回数を表示します。
+            </p>
+          )}
+        </section>
+
+        <section className="panel input-panel">
+          <div className="panel-header">
+            <h2 className="panel-title">TLC Error-Trace 入力</h2>
+            <button
+              type="button"
+              className="format-button"
+              onClick={handleFormatTlc}
+              disabled={!parseResult.ok}
+            >
+              整形 (Format)
+            </button>
+          </div>
+
+          <div className="tlc-field">
+            <label htmlFor={tlcInputId} className="tlc-label">
+              TLC 出力ログまたは{" "}
+              <code>
+                &lt;&lt; &#123;&quot;CH&quot;, &quot;BD&quot;&#125;,
+                &#123;&#125;, ... &gt;&gt;
+              </code>{" "}
+              タプル
+            </label>
+            <p id={tlcHelpId} className="tlc-help">
+              specs/RhythmBox.tla の Error-Trace 全文や{" "}
+              <code>
+                &lt;&lt; &#123;&quot;CH&quot;, &quot;BD&quot;&#125;,
+                &#123;&#125;, ... &gt;&gt;
+              </code>{" "}
+              形式のタプルをそのまま貼り付けると、最終状態を自動抽出して再生・検証します。ステップマトリクスの編集ともリアルタイムに同期します。
+            </p>
+            <textarea
+              id={tlcInputId}
+              className="tlc-textarea"
+              value={tlcText}
+              onChange={handleTlcChange}
+              rows={6}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              aria-invalid={!parseResult.ok}
+              aria-describedby={
+                parseResult.ok ? tlcHelpId : `${tlcHelpId} ${tlcErrorId}`
+              }
+            />
+            <div
+              id={tlcErrorId}
+              className="parse-error"
+              data-visible={!parseResult.ok ? "true" : "false"}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {!parseResult.ok && (
+                <>
+                  <strong>構文エラー:</strong> {parseResult.error.message}
+                  {isPlaying && (
+                    <span className="parse-error-note">
+                      （再生は直前の有効なパターンで継続しています）
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
