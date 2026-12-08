@@ -73,7 +73,7 @@ export function App() {
         <p className="app-subtitle">
           {mode === "linear"
             ? "TLA+ / PlusCal の状態探索で制約を満たす16ステップ・リニアドラムフレーズを検証し、Lookahead スケジューラで正確にループ再生します。"
-            : "8ビート・16ビート・ハチロク (6/8)・スウィングのマルチトラックパターンを Web Audio API で同時発音再生し、ステップ編集とスウィング調整を行います。"}
+            : "8ビート・16ビート・ハチロク (6/8)・スウィングのマルチトラックパターンを TLA+ / PlusCal 制約で検証・TLC 出力から取り込み、Web Audio API で同時発音再生とライブ編集を行います。"}
         </p>
 
         <div
