@@ -5,6 +5,7 @@ import {
 } from "./drumSynth";
 
 export type RhythmStyleCategory = "8beat" | "16beat" | "six_eight" | "swing";
+export type SwingSubdivision = "none" | "8th" | "16th";
 export type RhythmTracks = Readonly<Record<DrumVoiceId, readonly boolean[]>>;
 
 export interface RhythmTrackMeta {
@@ -24,7 +25,7 @@ export interface RhythmPattern {
   readonly stepsPerBeat: 3 | 4;
   readonly defaultBpm: number;
   readonly defaultSwing: number;
-  readonly swingSupported: boolean;
+  readonly swingSubdivision: SwingSubdivision;
   readonly tracks: RhythmTracks;
 }
 
@@ -89,7 +90,7 @@ export const RHYTHM_PATTERNS: readonly [RhythmPattern, ...RhythmPattern[]] = [
     stepsPerBeat: 4,
     defaultBpm: 112,
     defaultSwing: 0,
-    swingSupported: true,
+    swingSubdivision: "8th",
     tracks: buildTracks(16, {
       hihatClosed: [0, 2, 4, 6, 8, 10, 12],
       hihatOpen: [14],
@@ -109,7 +110,7 @@ export const RHYTHM_PATTERNS: readonly [RhythmPattern, ...RhythmPattern[]] = [
     stepsPerBeat: 4,
     defaultBpm: 98,
     defaultSwing: 15,
-    swingSupported: true,
+    swingSubdivision: "16th",
     tracks: buildTracks(16, {
       hihatClosed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15],
       hihatOpen: [14],
@@ -129,7 +130,7 @@ export const RHYTHM_PATTERNS: readonly [RhythmPattern, ...RhythmPattern[]] = [
     stepsPerBeat: 3,
     defaultBpm: 68,
     defaultSwing: 0,
-    swingSupported: false,
+    swingSubdivision: "none",
     tracks: buildTracks(12, {
       ride: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
       hihatOpen: [11],
@@ -149,7 +150,7 @@ export const RHYTHM_PATTERNS: readonly [RhythmPattern, ...RhythmPattern[]] = [
     stepsPerBeat: 3,
     defaultBpm: 128,
     defaultSwing: 0,
-    swingSupported: false,
+    swingSubdivision: "none",
     tracks: buildTracks(12, {
       ride: [0, 3, 5, 6, 9, 11],
       hihatClosed: [3, 9],
@@ -169,7 +170,7 @@ export const RHYTHM_PATTERNS: readonly [RhythmPattern, ...RhythmPattern[]] = [
     stepsPerBeat: 3,
     defaultBpm: 110,
     defaultSwing: 0,
-    swingSupported: false,
+    swingSubdivision: "none",
     tracks: buildTracks(12, {
       hihatClosed: [0, 2, 3, 5, 6, 8, 9, 11],
       snare: [3, 9],
@@ -237,7 +238,9 @@ export function getStepSubdivisionLabel(
   pattern: Pick<RhythmPattern, "timeSignature" | "stepsPerBeat">,
   stepIndex: number,
 ): string {
-  const safeIndex = Math.max(0, Math.trunc(stepIndex));
+  const safeIndex = Number.isFinite(stepIndex)
+    ? Math.max(0, Math.trunc(stepIndex))
+    : 0;
 
   if (pattern.timeSignature === "6/8") {
     return String((safeIndex % 6) + 1);
@@ -265,7 +268,7 @@ export function getStepSubdivisionLabel(
 }
 
 export function patternStepDurationSec(
-  pattern: Pick<RhythmPattern, "stepsPerBeat" | "swingSupported">,
+  pattern: Pick<RhythmPattern, "stepsPerBeat" | "swingSubdivision">,
   bpm: number,
   stepIndex: number,
   swingPercent: number,
@@ -277,9 +280,16 @@ export function patternStepDurationSec(
   }
 
   const baseStepSec = 60 / bpm / pattern.stepsPerBeat;
-  if (!pattern.swingSupported) {
-    return baseStepSec;
+  switch (pattern.swingSubdivision) {
+    case "none":
+      return baseStepSec;
+    case "8th":
+      return swingStepDurationSec(baseStepSec, stepIndex, swingPercent, 2);
+    case "16th":
+      return swingStepDurationSec(baseStepSec, stepIndex, swingPercent, 1);
+    default: {
+      const _exhaustive: never = pattern.swingSubdivision;
+      return _exhaustive;
+    }
   }
-
-  return swingStepDurationSec(baseStepSec, stepIndex, swingPercent);
 }

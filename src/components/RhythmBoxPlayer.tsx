@@ -192,6 +192,10 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
     setTracks(nextTracks);
   }, []);
 
+  const swingEnabled = selectedPattern.swingSubdivision !== "none";
+  const swingScopeLabel =
+    selectedPattern.swingSubdivision === "8th" ? "8分" : "16分";
+
   const bpmProgressPercent = ((bpm - MIN_BPM) / (MAX_BPM - MIN_BPM)) * 100;
   const bpmSliderStyle: RangeProgressStyle = {
     "--progress": `${bpmProgressPercent.toFixed(1)}%`,
@@ -273,18 +277,18 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
 
           <div
             className="bpm-control swing-control"
-            data-disabled={selectedPattern.swingSupported ? "false" : "true"}
+            data-disabled={swingEnabled ? "false" : "true"}
           >
             <div className="bpm-header">
               <label htmlFor={swingInputId} className="bpm-label">
                 スウィング (Swing)
               </label>
               <div className="bpm-readouts">
-                {selectedPattern.swingSupported ? (
+                {swingEnabled ? (
                   <>
                     <span className="bpm-value">{swing}%</span>
                     <span className="step-interval">
-                      {describeSwingAmount(swing)}
+                      {swingScopeLabel}・{describeSwingAmount(swing)}
                     </span>
                   </>
                 ) : (
@@ -302,23 +306,21 @@ export function RhythmBoxPlayer({ enabled = true }: RhythmBoxPlayerProps) {
               max={MAX_SWING}
               step={1}
               value={swing}
-              disabled={!selectedPattern.swingSupported}
+              disabled={!swingEnabled}
               style={swingSliderStyle}
-              aria-describedby={
-                selectedPattern.swingSupported ? undefined : swingHelpId
-              }
+              aria-describedby={swingEnabled ? undefined : swingHelpId}
               aria-valuetext={
-                selectedPattern.swingSupported
-                  ? `${swing}%（0% ストレート、100% 3連スウィング）`
+                swingEnabled
+                  ? `${swing}%（${swingScopeLabel}スウィング、0% ストレート、100% 3連スウィング）`
                   : "3連 / 6/8 グリッド固定"
               }
               onChange={handleSwingChange}
             />
-            {selectedPattern.swingSupported ? (
+            {swingEnabled ? (
               <div className="bpm-scale" aria-hidden="true">
                 <span>0% ストレート</span>
                 <span>50%</span>
-                <span>100% 3連スウィング</span>
+                <span>100% {swingScopeLabel}3連</span>
               </div>
             ) : (
               <span id={swingHelpId} className="swing-helper-note">

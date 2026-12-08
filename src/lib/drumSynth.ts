@@ -274,6 +274,7 @@ export function swingStepDurationSec(
   baseStepSec: number,
   stepIndex: number,
   swingPercent: number,
+  groupSize: 1 | 2 = 1,
 ): number {
   if (!Number.isFinite(baseStepSec) || baseStepSec <= 0) {
     throw new RangeError(
@@ -288,7 +289,6 @@ export function swingStepDurationSec(
 
   const clampedSwing = Math.min(100, Math.max(0, swingPercent));
   const delta = (clampedSwing / 100) * (baseStepSec / 3);
-  return Math.abs(stepIndex) % 2 === 0
-    ? baseStepSec + delta
-    : baseStepSec - delta;
+  const groupIndex = Math.floor(Math.abs(stepIndex) / groupSize);
+  return groupIndex % 2 === 0 ? baseStepSec + delta : baseStepSec - delta;
 }

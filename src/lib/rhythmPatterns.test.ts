@@ -63,7 +63,7 @@ describe("RHYTHM_PATTERNS", () => {
       expect(pattern.defaultBpm).toBeLessThanOrEqual(160);
       expect(pattern.defaultSwing).toBeGreaterThanOrEqual(0);
       expect(pattern.defaultSwing).toBeLessThanOrEqual(100);
-      if (!pattern.swingSupported) {
+      if (pattern.swingSubdivision === "none") {
         expect(pattern.defaultSwing).toBe(0);
       }
 
@@ -236,26 +236,80 @@ describe("getStepSubdivisionLabel", () => {
       "6",
     ]);
   });
+  it("safely handles non-finite step indices", () => {
+    expect(
+      getStepSubdivisionLabel(
+        { timeSignature: "4/4", stepsPerBeat: 4 },
+        Number.NaN,
+      ),
+    ).toBe("1");
+    expect(
+      getStepSubdivisionLabel(
+        { timeSignature: "6/8", stepsPerBeat: 3 },
+        Number.POSITIVE_INFINITY,
+      ),
+    ).toBe("1");
+  });
 });
 
 describe("patternStepDurationSec and swingStepDurationSec", () => {
-  it("preserves exact total bar duration across swing levels from 0 to 100", () => {
+  it("preserves exact total bar duration across swing levels for both 8th and 16th swing", () => {
     const bpm = 112;
     const expectedBarSec = 4 * (60 / bpm);
-    const pattern = { stepsPerBeat: 4 as const, swingSupported: true };
+    const swingPatterns = [
+      { stepsPerBeat: 4 as const, swingSubdivision: "8th" as const },
+      { stepsPerBeat: 4 as const, swingSubdivision: "16th" as const },
+    ];
 
-    for (const swingPercent of [0, 25, 50, 100]) {
-      let totalSec = 0;
-      for (let step = 0; step < 16; step += 1) {
-        totalSec += patternStepDurationSec(pattern, bpm, step, swingPercent);
+    for (const pattern of swingPatterns) {
+      for (const swingPercent of [0, 25, 50, 100]) {
+        let totalSec = 0;
+        for (let step = 0; step < 16; step += 1) {
+          totalSec += patternStepDurationSec(pattern, bpm, step, swingPercent);
+        }
+        expect(totalSec).toBeCloseTo(expectedBarSec, 10);
       }
-      expect(totalSec).toBeCloseTo(expectedBarSec, 10);
     }
   });
 
-  it("produces an exact 2:1 even-to-odd ratio at swing = 100 and straight steps at swing = 0", () => {
+  it("audibly shifts offbeat 8th-note onsets (steps 2, 6, 10, 14) on classic-8beat to an exact 2:1 ratio at swing = 100", () => {
+    const classic8Beat = RHYTHM_PATTERNS.find((p) => p.id === "classic-8beat");
+    expect(classic8Beat).toBeDefined();
+    if (classic8Beat === undefined) {
+      return;
+    }
+
     const bpm = 120;
-    const pattern = { stepsPerBeat: 4 as const, swingSupported: true };
+    const beatSec = 60 / bpm;
+    const onsetsStraight: number[] = [];
+    const onsetsSwung: number[] = [];
+    let tStraight = 0;
+    let tSwung = 0;
+
+    for (let step = 0; step < 16; step += 1) {
+      onsetsStraight.push(tStraight);
+      onsetsSwung.push(tSwung);
+      tStraight += patternStepDurationSec(classic8Beat, bpm, step, 0);
+      tSwung += patternStepDurationSec(classic8Beat, bpm, step, 100);
+    }
+
+    for (const beat of [0, 1, 2, 3]) {
+      const downbeatStep = beat * 4;
+      const offbeatEighthStep = beat * 4 + 2;
+      const downbeatTime = onsetsSwung[downbeatStep] ?? 0;
+      const offbeatTime = onsetsSwung[offbeatEighthStep] ?? 0;
+
+      expect(downbeatTime).toBeCloseTo(onsetsStraight[downbeatStep] ?? 0, 10);
+      expect(offbeatTime).toBeGreaterThan(
+        onsetsStraight[offbeatEighthStep] ?? 0,
+      );
+      expect(offbeatTime - downbeatTime).toBeCloseTo((2 / 3) * beatSec, 10);
+    }
+  });
+
+  it("produces an exact 2:1 even-to-odd ratio at swing = 100 and straight steps at swing = 0 for 16th swing", () => {
+    const bpm = 120;
+    const pattern = { stepsPerBeat: 4 as const, swingSubdivision: "16th" as const };
 
     const straightEven = patternStepDurationSec(pattern, bpm, 0, 0);
     const straightOdd = patternStepDurationSec(pattern, bpm, 1, 0);
@@ -281,10 +335,13 @@ describe("patternStepDurationSec and swingStepDurationSec", () => {
     expect(clampedEven / clampedOdd).toBeCloseTo(2, 10);
   });
 
-  it("ignores swingPercent when swingSupported is false (6/8 and triplet patterns)", () => {
+  it("ignores swingPercent when swingSubdivision is none (6/8 and triplet patterns)", () => {
     const bpm = 96;
     const expectedTripletStepSec = 60 / bpm / 3;
-    const tripletPattern = { stepsPerBeat: 3 as const, swingSupported: false };
+    const tripletPattern = {
+      stepsPerBeat: 3 as const,
+      swingSubdivision: "none" as const,
+    };
 
     for (const swingPercent of [0, 50, 100]) {
       let totalSec = 0;
@@ -303,7 +360,7 @@ describe("patternStepDurationSec and swingStepDurationSec", () => {
   });
 
   it("throws RangeError for invalid BPM or invalid swingStepDurationSec inputs", () => {
-    const pattern = { stepsPerBeat: 4 as const, swingSupported: true };
+    const pattern = { stepsPerBeat: 4 as const, swingSubdivision: "16th" as const };
 
     for (const badBpm of [0, -100, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => patternStepDurationSec(pattern, badBpm, 0, 0)).toThrow(

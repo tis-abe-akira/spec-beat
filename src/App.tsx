@@ -71,7 +71,9 @@ export function App() {
         </div>
         <h1 className="app-title">SpecBeat</h1>
         <p className="app-subtitle">
-          TLA+ / PlusCal の状態探索で制約を満たす16ステップ・リニアドラムフレーズを検証し、Lookahead スケジューラで正確にループ再生します。
+          {mode === "linear"
+            ? "TLA+ / PlusCal の状態探索で制約を満たす16ステップ・リニアドラムフレーズを検証し、Lookahead スケジューラで正確にループ再生します。"
+            : "8ビート・16ビート・ハチロク (6/8)・スウィングのマルチトラックパターンを Web Audio API で同時発音再生し、ステップ編集とスウィング調整を行います。"}
         </p>
 
         <div

@@ -1140,7 +1140,7 @@ textarea {
 
 .matrix-scroll {
   overflow-x: auto;
-  padding-block-end: 0.25rem;
+  padding: 0.25rem;
 }
 
 .matrix-grid {
