@@ -2,12 +2,12 @@ import {
   type CSSProperties,
   type ChangeEvent,
   useCallback,
-  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { useLookaheadSequencer } from "../hooks/useLookaheadSequencer";
 import { stepDurationSec, triggerDrum } from "../lib/drumSynth";
 import {
   DEFAULT_TLC_PHRASE,
@@ -20,17 +20,14 @@ import {
   type Limb,
 } from "../lib/tlcParser";
 
-const LOOKAHEAD_MS = 25;
-const SCHEDULE_AHEAD_SEC = 0.1;
 const MIN_BPM = 50;
 const MAX_BPM = 160;
 const DEFAULT_BPM = 105;
 const STEPS_PER_BEAT = 4;
 const SUBDIVISION_LABELS = ["e", "&", "a"] as const;
 
-interface ScheduledNote {
-  readonly step: number;
-  readonly time: number;
+export interface LinearDrumPlayerProps {
+  readonly enabled?: boolean;
 }
 
 interface LimbMeta {
@@ -106,42 +103,19 @@ function groupStepsIntoBeats(steps: readonly Limb[]): readonly BeatGroup[] {
   return groups;
 }
 
-function isInteractiveShortcutTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  if (
-    target.matches("textarea, input, button, select") ||
-    target.isContentEditable
-  ) {
-    return true;
-  }
-  return target.closest("button") !== null;
-}
-
-export function LinearDrumPlayer() {
+export function LinearDrumPlayer({ enabled = true }: LinearDrumPlayerProps) {
   const [tlcText, setTlcText] = useState<string>(DEFAULT_TLC_PHRASE);
   const [lastValidSteps, setLastValidSteps] =
     useState<readonly Limb[]>(INITIAL_STEPS);
   const [bpm, setBpm] = useState<number>(DEFAULT_BPM);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [activeStep, setActiveStep] = useState<number | null>(null);
 
   const bpmInputId = useId();
   const tlcInputId = useId();
   const tlcHelpId = useId();
   const tlcErrorId = useId();
 
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const isPlayingRef = useRef<boolean>(false);
-  const playbackSessionRef = useRef<number>(0);
   const bpmRef = useRef<number>(DEFAULT_BPM);
   const stepsRef = useRef<readonly Limb[]>(INITIAL_STEPS);
-  const currentStepRef = useRef<number>(0);
-  const nextNoteTimeRef = useRef<number>(0);
-  const timerIdRef = useRef<number | null>(null);
-  const rafIdRef = useRef<number | null>(null);
-  const noteQueueRef = useRef<ScheduledNote[]>([]);
 
   const parseResult = useMemo(() => parseTlcPhrase(tlcText), [tlcText]);
   const displaySteps = parseResult.ok ? parseResult.steps : lastValidSteps;
@@ -164,143 +138,32 @@ export function LinearDrumPlayer() {
     "--progress": `${bpmProgressPercent.toFixed(1)}%`,
   };
 
-  const ensureAudioContext = useCallback(async (): Promise<AudioContext> => {
-    let ctx = audioCtxRef.current;
-    if (ctx === null || ctx.state === "closed") {
-      ctx = new AudioContext();
-      audioCtxRef.current = ctx;
-    }
-    if (ctx.state === "suspended") {
-      await ctx.resume();
-    }
-    return ctx;
-  }, []);
+  const getStepDurationSec = useCallback(
+    () => stepDurationSec(bpmRef.current),
+    [],
+  );
 
-  const stopPlayback = useCallback(() => {
-    playbackSessionRef.current += 1;
-    isPlayingRef.current = false;
-
-    if (timerIdRef.current !== null) {
-      window.clearInterval(timerIdRef.current);
-      timerIdRef.current = null;
-    }
-
-    if (rafIdRef.current !== null) {
-      window.cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-
-    noteQueueRef.current = [];
-    currentStepRef.current = 0;
-    setIsPlaying(false);
-    setActiveStep(null);
-  }, []);
-
-  const scheduleAhead = useCallback(() => {
-    const ctx = audioCtxRef.current;
-    if (!isPlayingRef.current || ctx === null) {
-      return;
-    }
-
-    const steps = stepsRef.current;
-    if (steps.length === 0) {
-      return;
-    }
-
-    if (nextNoteTimeRef.current < ctx.currentTime - SCHEDULE_AHEAD_SEC) {
-      nextNoteTimeRef.current = ctx.currentTime;
-    }
-
-    while (nextNoteTimeRef.current < ctx.currentTime + SCHEDULE_AHEAD_SEC) {
-      const stepIndex = currentStepRef.current % steps.length;
-      const limb = steps[stepIndex];
-      const scheduledTime = nextNoteTimeRef.current;
-
+  const onTriggerStep = useCallback(
+    (ctx: AudioContext, stepIndex: number, time: number) => {
+      const limb = stepsRef.current[stepIndex];
       if (limb !== undefined) {
-        noteQueueRef.current.push({ step: stepIndex, time: scheduledTime });
-        triggerDrum(ctx, limb, scheduledTime);
+        triggerDrum(ctx, limb, time);
       }
+    },
+    [],
+  );
 
-      nextNoteTimeRef.current += stepDurationSec(bpmRef.current);
-      currentStepRef.current = (stepIndex + 1) % steps.length;
-    }
-  }, []);
-
-  const startPlayback = useCallback(async () => {
-    if (isPlayingRef.current || stepsRef.current.length === 0) {
-      return;
-    }
-
-    const sessionId = playbackSessionRef.current + 1;
-    playbackSessionRef.current = sessionId;
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-
-    try {
-      const ctx = await ensureAudioContext();
-      if (!isPlayingRef.current || playbackSessionRef.current !== sessionId) {
-        return;
-      }
-
-      if (timerIdRef.current !== null) {
-        window.clearInterval(timerIdRef.current);
-        timerIdRef.current = null;
-      }
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-
-      currentStepRef.current = 0;
-      noteQueueRef.current = [];
-      nextNoteTimeRef.current = ctx.currentTime + 0.04;
-
-      scheduleAhead();
-      timerIdRef.current = window.setInterval(scheduleAhead, LOOKAHEAD_MS);
-
-      const syncVisualPlayhead = () => {
-        if (!isPlayingRef.current || playbackSessionRef.current !== sessionId) {
-          return;
-        }
-
-        const activeCtx = audioCtxRef.current;
-        if (activeCtx !== null) {
-          const now = activeCtx.currentTime;
-          const queue = noteQueueRef.current;
-          let nextStep: number | null = null;
-
-          while (queue.length > 0) {
-            const head = queue[0];
-            if (head === undefined || head.time > now) {
-              break;
-            }
-            nextStep = head.step;
-            queue.shift();
-          }
-
-          if (nextStep !== null) {
-            setActiveStep((prev) => (prev === nextStep ? prev : nextStep));
-          }
-        }
-
-        rafIdRef.current = window.requestAnimationFrame(syncVisualPlayhead);
-      };
-
-      rafIdRef.current = window.requestAnimationFrame(syncVisualPlayhead);
-    } catch {
-      if (playbackSessionRef.current === sessionId) {
-        stopPlayback();
-      }
-    }
-  }, [ensureAudioContext, scheduleAhead, stopPlayback]);
-
-  const togglePlayback = useCallback(() => {
-    if (isPlayingRef.current) {
-      stopPlayback();
-    } else {
-      void startPlayback();
-    }
-  }, [startPlayback, stopPlayback]);
+  const {
+    isPlaying,
+    activeStep,
+    toggle: togglePlayback,
+    audition,
+  } = useLookaheadSequencer({
+    enabled,
+    stepCount: displaySteps.length,
+    getStepDurationSec,
+    onTriggerStep,
+  });
 
   const applyPhraseText = useCallback((nextText: string) => {
     setTlcText(nextText);
@@ -340,60 +203,10 @@ export function LinearDrumPlayer() {
 
   const handleAuditionStep = useCallback(
     (limb: Limb) => {
-      void ensureAudioContext()
-        .then((ctx) => {
-          triggerDrum(ctx, limb, ctx.currentTime);
-        })
-        .catch(() => undefined);
+      audition((ctx, time) => triggerDrum(ctx, limb, time));
     },
-    [ensureAudioContext],
+    [audition],
   );
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.code !== "Space" ||
-        event.repeat ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey
-      ) {
-        return;
-      }
-      if (isInteractiveShortcutTarget(event.target)) {
-        return;
-      }
-      event.preventDefault();
-      togglePlayback();
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [togglePlayback]);
-
-  useEffect(() => {
-    return () => {
-      playbackSessionRef.current += 1;
-      isPlayingRef.current = false;
-      if (timerIdRef.current !== null) {
-        window.clearInterval(timerIdRef.current);
-        timerIdRef.current = null;
-      }
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      noteQueueRef.current = [];
-
-      const ctx = audioCtxRef.current;
-      audioCtxRef.current = null;
-      if (ctx !== null && ctx.state !== "closed") {
-        void ctx.close();
-      }
-    };
-  }, []);
 
   const failedCheckCount =
     validationReport === null
